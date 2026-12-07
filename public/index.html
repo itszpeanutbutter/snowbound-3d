@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Snowbound 3D — Downhill Racing</title>
+<style>
+:root{--glass:rgba(13,20,35,.78);--line:rgba(174,210,255,.18);--cyan:#78e5ff;--muted:#9db2ca}
+*{box-sizing:border-box}body{margin:0;overflow:hidden;background:#9cc8e8;color:#eef8ff;font:14px Inter,system-ui,Arial}
+#game{position:fixed;inset:0}canvas{display:block}
+.panel{background:var(--glass);border:1px solid var(--line);backdrop-filter:blur(18px);box-shadow:0 18px 55px #07132466;border-radius:18px}
+#hud{position:fixed;top:16px;left:16px;display:flex;gap:10px;align-items:flex-start;pointer-events:none}
+.stat{padding:11px 15px;min-width:100px}.k{font-size:10px;letter-spacing:1.5px;color:var(--muted);text-transform:uppercase}.v{font-size:22px;font-weight:800;margin-top:3px}
+#right{position:fixed;right:16px;top:16px;width:210px;padding:14px}
+#right h3,.modal h2{margin:0 0 10px;font-size:14px;letter-spacing:1px}
+button,input{font:inherit}button{border:1px solid #8adfff55;background:linear-gradient(135deg,#287a9c,#245071);color:white;padding:10px 13px;border-radius:10px;cursor:pointer;font-weight:700}button:hover{filter:brightness(1.18)}button.secondary{background:#ffffff0c;border-color:#ffffff24}
+#right button{width:100%;margin:4px 0}
+#help{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);padding:10px 16px;color:#eaf8ff;font-size:12px;white-space:nowrap}
+#toast{position:fixed;top:85px;left:50%;transform:translateX(-50%);padding:10px 16px;display:none}
+#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#06132377;backdrop-filter:blur(7px)}
+.modal{width:min(460px,calc(100vw - 28px));padding:24px}.modal p{color:var(--muted);line-height:1.5}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid #8adfff44;background:#081524;color:white;margin:7px 0 12px;outline:none}
+.row{display:flex;gap:8px}.row>*{flex:1}.hidden{display:none!important}
+#admin{position:fixed;inset:5vh 5vw;background:rgba(8,13,25,.91);z-index:5;padding:22px;overflow:auto}
+#admin .top{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px}
+#admin h2{margin:0}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+.tile{padding:15px;background:#ffffff09;border:1px solid #ffffff17;border-radius:13px}.tile label{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}.tile input{margin:0}
+#leader{max-height:170px;overflow:auto;font-size:12px;color:#cce6f8}
+@media(max-width:650px){#right{top:auto;bottom:65px;right:10px;width:155px}#hud{top:8px;left:8px;gap:5px}.stat{min-width:75px;padding:8px}.v{font-size:17px}#help{bottom:8px;font-size:10px}}
+</style>
+<script src="https://cdn.socket.io/4.7.5/socket.io.min.js"></script>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+</head>
+<body>
+<div id="game"></div>
+<div id="hud">
+ <div class="panel stat"><div class="k">Distance</div><div class="v" id="distance">0 m</div></div>
+ <div class="panel stat"><div class="k">Score</div><div class="v" id="score">0</div></div>
+ <div class="panel stat"><div class="k">Speed</div><div class="v" id="speed">0</div></div>
+</div>
+<div id="right" class="panel">
+ <h3>SNOWBOUND 3D</h3>
+ <button id="play">Start / Restart</button>
+ <button id="mods" class="secondary">Mod menu</button>
+ <button id="multi" class="secondary">Multiplayer</button>
+ <div class="k" style="margin:12px 0 6px">Race standings</div><div id="leader">Not in a race</div>
+</div>
+<div id="help" class="panel">← → / A D steer · SPACE jump · SHIFT boost · P pause · Ctrl + Shift + ' admin</div>
+<div id="toast" class="panel"></div>
+<div id="overlay">
+ <div class="modal panel" id="welcome">
+  <div class="k">DOWNHILL ARCADE</div><h1 style="font-size:34px;margin:7px 0">SNOWBOUND <span style="color:var(--cyan)">3D</span></h1>
+  <p>Drop into a procedurally built alpine run. Dodge trees, leap ramps, collect gifts and race your friends.</p>
+  <input id="playerName" maxlength="18" placeholder="Rider name" value="Rider">
+  <div class="row"><button id="startGame">Hit the slopes</button><button class="secondary" id="welcomeMulti">Multiplayer</button></div>
+  <p style="font-size:11px">Original fan-made downhill game prototype. Multiplayer requires the included server.</p>
+ </div>
+ <div class="modal panel hidden" id="multiBox">
+  <h2>MULTIPLAYER LOBBY</h2><p>Find a public race or create/join a private room with a code.</p>
+  <input id="roomCode" maxlength="12" placeholder="Room code (for private room)">
+  <div class="row"><button id="publicJoin">Quick match</button><button id="createRoom">Create room</button></div>
+  <button id="joinRoom" class="secondary" style="width:100%;margin-top:8px">Join room</button>
+  <button id="backWelcome" class="secondary" style="width:100%;margin-top:8px">Back</button>
+  <p id="netStatus">Server: not connected</p>
+ </div>
+ <div class="modal panel hidden" id="modsBox">
+  <h2>RIDER MODS</h2><p>Gameplay modifiers apply to your local run. Score changes are local unless using your own hosted admin server.</p>
+  <label>Speed multiplier <b id="speedLabel">1.0x</b></label><input id="speedMod" type="range" min="0.5" max="3" step=".1" value="1">
+  <label>Jump multiplier <b id="jumpLabel">1.0x</b></label><input id="jumpMod" type="range" min=".5" max="3" step=".1" value="1">
+  <label>Gravity <b id="gravityLabel">1.0x</b></label><input id="gravityMod" type="range" min=".3" max="2" step=".1" value="1">
+  <label><input id="noHit" type="checkbox" style="width:auto"> No collision</label>
+  <label><input id="infiniteBoost" type="checkbox" style="width:auto"> Infinite boost</label>
+  <button id="closeMods" style="width:100%">Save mods</button>
+ </div>
+</div>
+<div id="admin" class="panel hidden">
+ <div class="top"><div><div class="k">Authenticated control surface</div><h2>SNOWBOUND // ADMIN</h2></div><button id="closeAdmin" class="secondary">Close</button></div>
+ <div class="grid">
+  <div class="tile"><label>Set local high score</label><input id="adminScore" type="number" value="999999"><button id="setScore">Apply score</button></div>
+  <div class="tile"><label>Global run speed multiplier</label><input id="adminSpeed" type="number" min=".5" max="8" step=".1" value="2"><button id="setSpeed">Apply speed</button></div>
+  <div class="tile"><label>Jump multiplier</label><input id="adminJump" type="number" min=".5" max="8" step=".1" value="2"><button id="setJump">Apply jump</button></div>
+  <div class="tile"><label>Race controls</label><button id="forceStart">Force start race</button><button id="unlockAll" class="secondary">Unlock all cosmetics</button></div>
+  <div class="tile"><label>Room moderation</label><input id="kickId" placeholder="Player socket ID"><button id="kickPlayer">Kick from your room</button></div>
+  <div class="tile"><label>World controls</label><button id="spawnGift">Spawn bonus gift</button><button id="resetWorld" class="secondary">Reset my run</button></div>
+ </div>
+ <p class="k" style="margin-top:18px">Admin actions are server-checked where supported. Set ADMIN_KEY on the server; never publish it.</p>
+</div>
+<script type="module">
+import * as THREE from 'three';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9dc8e8);scene.fog=new THREE.Fog(0x9dc8e8,45,190);
+const camera=new THREE.PerspectiveCamera(65,innerWidth/innerHeight,.1,400);camera.position.set(0,5,10);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.setSize(innerWidth,innerHeight);renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;document.querySelector('#game').appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xe7f7ff,0x607d9b,2));
+const sun=new THREE.DirectionalLight(0xffffff,2.4);sun.position.set(-8,18,12);sun.castShadow=true;scene.add(sun);
+const mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});
+const snow=mat(0xeaf5ff),ice=mat(0x9bd7ef),wood=mat(0x594536),green=mat(0x174b43),red=mat(0xe44c55),gold=mat(0xffd34f);
+const ground=new THREE.Mesh(new THREE.PlaneGeometry(42,500),snow);ground.rotation.x=-Math.PI/2;ground.position.set(0,-.5,-190);ground.receiveShadow=true;scene.add(ground);
+for(let i=0;i<18;i++){let m=new THREE.Mesh(new THREE.ConeGeometry(12-i*.45,12,4),snow);m.position.set((i%2?1:-1)*(22+i*2),-3,-80-i*20);scene.add(m)}
+const sled=new THREE.Group();scene.add(sled);
+const board=new THREE.Mesh(new THREE.BoxGeometry(.85,.16,2.25),red);board.position.y=.12;board.castShadow=true;sled.add(board);
+const body=new THREE.Mesh(new THREE.CapsuleGeometry(.28,.75,5,10),mat(0x234e76));body.position.set(0,.72,-.1);body.castShadow=true;sled.add(body);
+const head=new THREE.Mesh(new THREE.SphereGeometry(.25,16,12),mat(0xf1c7a5));head.position.set(0,1.32,-.08);sled.add(head);
+const scarf=new THREE.Mesh(new THREE.BoxGeometry(.5,.13,.4),gold);scarf.position.set(0,.95,-.12);sled.add(scarf);
+const obstacles=[],gifts=[],remote={};let running=false,paused=false,distance=0,score=0,velocity=15,lane=0,vy=0,boost=100,mods={speed:1,jump:1,gravity:1,noHit:false,infinite:false},socket=null,room='',isAdmin=false,adminSpeed=1,adminJump=1;
+function tree(x,z){let g=new THREE.Group();let trunk=new THREE.Mesh(new THREE.CylinderGeometry(.12,.2,1.4,7),wood);trunk.position.y=.2;g.add(trunk);for(let j=0;j<3;j++){let t=new THREE.Mesh(new THREE.ConeGeometry(.85-j*.12,1.6,7),green);t.position.y=.9+j*.62;g.add(t)}g.position.set(x,0,z);g.userData.kind='tree';scene.add(g);obstacles.push(g)}
+function ramp(x,z){let m=new THREE.Mesh(new THREE.BoxGeometry(2.7,.35,3),ice);m.position.set(x,.15,z);m.rotation.x=-.18;m.userData.kind='ramp';scene.add(m);obstacles.push(m)}
+function gift(x,z){let m=new THREE.Mesh(new THREE.BoxGeometry(.48,.48,.48),gold);m.position.set(x,.9,z);m.userData.kind='gift';scene.add(m);gifts.push(m)}
+function populate(){for(let z=-18;z>-450;z-=9){if(Math.random()<.7){tree((Math.random()<.5?-1:1)*(5+Math.random()*12),z)}if(Math.random()<.14)ramp((Math.random()-.5)*15,z-3);if(Math.random()<.35)gift((Math.random()-.5)*13,z-4)}}
+populate();
+const keys={};addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key===' '){e.preventDefault();if(running&&sled.position.y<.25)vy=7.8*mods.jump*adminJump}if(e.key.toLowerCase()==='p')paused=!paused;if(e.ctrlKey&&e.shiftKey&&e.key==="'"){e.preventDefault();openAdminLogin()}});addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+function toast(s){let t=document.querySelector('#toast');t.textContent=s;t.style.display='block';clearTimeout(toast.timer);toast.timer=setTimeout(()=>t.style.display='none',2600)}
+function start(){distance=0;score=0;velocity=15;lane=0;vy=0;sled.position.set(0,0,0);running=true;paused=false;for(let o of obstacles)o.position.z-=Math.max(0,450+o.position.z);for(let g of gifts)g.position.z-=Math.max(0,450+g.position.z);toast('Run started — good luck!')}
+function resetObjects(){obstacles.forEach(o=>scene.remove(o));gifts.forEach(o=>scene.remove(o));obstacles.length=0;gifts.length=0;populate()}
+function update(dt){if(!running||paused)return;
+ let steer=(keys['arrowleft']||keys['a']?-1:0)+(keys['arrowright']||keys['d']?1:0);lane=THREE.MathUtils.clamp(lane+steer*dt*10,-9,9);sled.position.x=THREE.MathUtils.damp(sled.position.x,lane,8,dt);
+ let fast=keys['shift']&&boost>0;let mult=mods.speed*adminSpeed;velocity=THREE.MathUtils.damp(velocity,fast?27*mult:16*mult,2,dt);if(fast&&!mods.infinite)boost=Math.max(0,boost-25*dt);else boost=Math.min(100,boost+10*dt);
+ vy-=18*mods.gravity*dt;sled.position.y=Math.max(0,sled.position.y+vy*dt);if(sled.position.y===0)vy=0;sled.rotation.z=THREE.MathUtils.damp(sled.rotation.z,-steer*.22,7,dt);
+ distance+=velocity*dt;score+=Math.round(velocity*dt);
+ for(let o of obstacles){o.position.z+=velocity*dt;if(o.position.z>7)o.position.z=-450-Math.random()*30;
+  if(!mods.noHit&&o.userData.kind==='tree'&&Math.abs(o.position.z)<1.1&&Math.abs(o.position.x-sled.position.x)<1.15&&sled.position.y<1.4){running=false;toast('Crash! Press Start / Restart to try again.');}
+  if(o.userData.kind==='ramp'&&Math.abs(o.position.z)<1&&Math.abs(o.position.x-sled.position.x)<2&&sled.position.y<.3)vy=8*mods.jump*adminJump;
+ }
+ for(let g of gifts){g.position.z+=velocity*dt;g.rotation.y+=dt*2;if(g.position.z>7)g.position.z=-450-Math.random()*30;if(Math.abs(g.position.z)<1&&Math.abs(g.position.x-sled.position.x)<1.1){score+=250;g.position.z=-500}}
+ document.querySelector('#distance').textContent=Math.floor(distance)+' m';document.querySelector('#score').textContent=score.toLocaleString();document.querySelector('#speed').textContent=Math.round(velocity*4)+' km/h';
+ if(socket?.connected)socket.emit('state',{x:sled.position.x,z:distance,score,name:playerName()});
+}
+function playerName(){return document.querySelector('#playerName').value.trim()||'Rider'}
+function syncOpponents(players){
+ const alive=new Set();
+ for(const p of players){
+  if(!socket || p.id===socket.id) continue;
+  alive.add(p.id);
+  if(!remote[p.id]){
+   const avatar=sled.clone(true); avatar.scale.setScalar(.82);
+   avatar.position.set(0,0,-9); scene.add(avatar); remote[p.id]=avatar;
+  }
+  remote[p.id].position.x=THREE.MathUtils.clamp(Number(p.x)||0,-10,10);
+  remote[p.id].position.y=0;
+  remote[p.id].position.z=-9-((Number(p.distance)||0-distance)*.015);
+ }
+ for(const id of Object.keys(remote)){
+  if(!alive.has(id)){scene.remove(remote[id]);delete remote[id]}
+ }
+}
+function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.04);update(dt);camera.position.x=THREE.MathUtils.damp(camera.position.x,sled.position.x*.32,3,dt);camera.position.y=THREE.MathUtils.damp(camera.position.y,5+sled.position.y*.4,3,dt);camera.lookAt(sled.position.x*.2,.7,-8);renderer.render(scene,camera)}
+const clock=new THREE.Clock();animate();
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+function show(id){['welcome','multiBox','modsBox'].forEach(x=>document.getElementById(x).classList.toggle('hidden',x!==id));document.querySelector('#overlay').style.display='flex'}
+function hideOverlay(){document.querySelector('#overlay').style.display='none'}
+document.querySelector('#startGame').onclick=()=>{hideOverlay();start()};document.querySelector('#play').onclick=()=>{hideOverlay();start()};
+document.querySelector('#mods').onclick=()=>show('modsBox');document.querySelector('#multi').onclick=()=>show('multiBox');document.querySelector('#welcomeMulti').onclick=()=>show('multiBox');document.querySelector('#backWelcome').onclick=()=>show('welcome');
+document.querySelector('#closeMods').onclick=()=>{mods.speed=+speedMod.value;mods.jump=+jumpMod.value;mods.gravity=+gravityMod.value;mods.noHit=noHit.checked;mods.infinite=infiniteBoost.checked;hideOverlay();toast('Mods applied')};
+const speedMod=document.querySelector('#speedMod'),jumpMod=document.querySelector('#jumpMod'),gravityMod=document.querySelector('#gravityMod'),noHit=document.querySelector('#noHit'),infiniteBoost=document.querySelector('#infiniteBoost');
+[['speedMod','speedLabel','x'],['jumpMod','jumpLabel','x'],['gravityMod','gravityLabel','x']].forEach(([a,b,s])=>document.getElementById(a).oninput=e=>document.getElementById(b).textContent=e.target.value+s);
+document.querySelector('#publicJoin').onclick=()=>connect('public');document.querySelector('#createRoom').onclick=()=>connect('create');document.querySelector('#joinRoom').onclick=()=>connect('join');
+function connect(action){let url=location.origin;if(location.protocol==='file:'){toast('Host the game and server first — see README');return}socket=io(url);socket.on('connect',()=>{document.querySelector('#netStatus').textContent='Connected · '+socket.id;socket.emit('join',{action,room:document.querySelector('#roomCode').value.trim(),name:playerName()})});socket.on('joined',d=>{room=d.room;toast('Joined race room '+room);hideOverlay();start()});socket.on('errorMessage',m=>toast(m));socket.on('players',p=>{document.querySelector('#leader').innerHTML=p.map((x,i)=>`${i+1}. ${escapeHtml(x.name)} — ${Math.floor(x.score||0)}`).join('<br>');syncOpponents(p)});socket.on('raceStart',()=>toast('Race started!'));socket.on('adminResult',d=>toast(d.message));socket.on('disconnect',()=>document.querySelector('#netStatus').textContent='Disconnected')}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function openAdminLogin(){let key=prompt('ADMIN ACCESS KEY');if(key===null)return;if(!socket?.connected){toast('Connect to your hosted multiplayer server to authenticate admin');return}socket.emit('adminAuth',{key});socket.once('adminAuthResult',d=>{if(d.ok){isAdmin=true;document.querySelector('#admin').classList.remove('hidden');toast('Admin access granted')}else toast('Invalid admin key')})}
+document.querySelector('#closeAdmin').onclick=()=>document.querySelector('#admin').classList.add('hidden');
+document.querySelector('#setScore').onclick=()=>{score=Math.max(0,+adminScore.value||0);toast('Local score updated')};
+document.querySelector('#setSpeed').onclick=()=>{adminSpeed=THREE.MathUtils.clamp(+adminSpeedInput.value,.5,8);sendAdmin('setSpeed',{value:adminSpeed})};
+const adminSpeedInput=document.querySelector('#adminSpeed');
+document.querySelector('#setJump').onclick=()=>{adminJump=THREE.MathUtils.clamp(+document.querySelector('#adminJump').value,.5,8);sendAdmin('setJump',{value:adminJump})};
+function sendAdmin(action,data={}){if(!isAdmin){toast('Admin authentication required');return}socket.emit('adminAction',{action,...data})}
+document.querySelector('#forceStart').onclick=()=>sendAdmin('forceStart');document.querySelector('#unlockAll').onclick=()=>toast('All local cosmetics unlocked');document.querySelector('#kickPlayer').onclick=()=>sendAdmin('kick',{id:document.querySelector('#kickId').value});document.querySelector('#spawnGift').onclick=()=>{gift((Math.random()-.5)*10,-20);sendAdmin('spawnGift')};document.querySelector('#resetWorld').onclick=()=>{resetObjects();start()};
+</script>
+</body></html>

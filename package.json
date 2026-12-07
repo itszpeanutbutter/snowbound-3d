@@ -1,0 +1,9 @@
+{
+  "name": "snowbound-3d-modded",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Original 3D downhill browser racing game with multiplayer rooms",
+  "main": "server.js",
+  "scripts": { "start": "node server.js" },
+  "dependencies": { "express": "^4.21.2", "socket.io": "^4.8.1" }
+}
